@@ -17,6 +17,7 @@
     "build:server": "vite build --config vite.config.server.ts",
     "start": "node dist/server/index.mjs",
     "test": "vitest --run",
+    "bootstrap:admin": "tsx server/scripts/bootstrap-admin.ts",
     "format.fix": "prettier --write .",
     "typecheck": "tsc"
   },

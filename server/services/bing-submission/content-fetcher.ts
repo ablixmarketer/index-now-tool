@@ -1,4 +1,5 @@
 import { JSDOM } from 'jsdom';
+import { fetchAutomationResource } from '../../automation/url-safety';
 
 export interface FetchedContent {
   url: string;
@@ -27,7 +28,8 @@ export interface ExtractedPageContent {
 // Fetch URL content with proper headers
 export async function fetchUrlContent(
   url: string,
-  timeout: number = 15000
+  timeout: number = 15000,
+  safety?: { allowedDomain: string; enforceRedirectDomain: true }
 ): Promise<FetchedContent> {
   console.log(`[FETCH START] Fetching: ${url}`);
 
@@ -40,19 +42,21 @@ export async function fetchUrlContent(
 
     console.log(`[FETCH] Sending request with timeout: ${timeout}ms`);
 
-    const response = await fetch(url, {
-      method: 'GET',
-      headers: {
-        'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        'Accept-Language': 'en-US,en;q=0.5',
-        'Accept-Encoding': 'gzip, deflate',
-        Connection: 'keep-alive',
-        'Upgrade-Insecure-Requests': '1',
-      },
-      signal: controller.signal,
-    });
+    const response = safety
+      ? await fetchAutomationResource(url, safety.allowedDomain, timeout)
+      : await fetch(url, {
+          method: 'GET',
+          headers: {
+            'User-Agent':
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+            Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+            'Accept-Language': 'en-US,en;q=0.5',
+            'Accept-Encoding': 'gzip, deflate',
+            Connection: 'keep-alive',
+            'Upgrade-Insecure-Requests': '1',
+          },
+          signal: controller.signal,
+        });
 
     clearTimeout(timeoutId);
 

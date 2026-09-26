@@ -1,11 +1,13 @@
 import { RequestHandler } from "express";
 import { XMLParser } from "fast-xml-parser";
 import pLimit from "p-limit";
+import { gunzipSync } from "node:zlib";
 import {
   SitemapScanRequestSchema,
   type SitemapScanResponse,
   type SitemapUrl,
 } from "../../shared/indexnow";
+import { fetchAutomationResource } from "../automation/url-safety";
 
 const parser = new XMLParser({
   ignoreAttributes: false,
@@ -67,8 +69,14 @@ export const handleSitemapScan: RequestHandler = async (req, res) => {
   }
 };
 
-class SitemapProcessor {
+export class SitemapProcessor {
   private processedUrls = new Set<string>();
+
+  constructor(private readonly allowedDomain?: string) {}
+
+  async discoverAll(sitemapUrl: string): Promise<SitemapEntry[]> {
+    return this.fetchAndParseSitemap(sitemapUrl);
+  }
 
   async processSitemap(
     sitemapUrl: string,
@@ -117,6 +125,9 @@ class SitemapProcessor {
 
   private async fetchAndParseSitemap(url: string): Promise<SitemapEntry[]> {
     const urls: SitemapEntry[] = [];
+    const canonicalSitemapUrl = new URL(url).toString();
+    if (this.processedUrls.has(canonicalSitemapUrl)) return urls;
+    this.processedUrls.add(canonicalSitemapUrl);
 
     try {
       const content = await this.fetchSitemapContent(url);
@@ -161,13 +172,21 @@ class SitemapProcessor {
   }
 
   private async fetchSitemapContent(url: string): Promise<string> {
-    const response = await fetch(url);
+    const response = this.allowedDomain
+      ? await fetchAutomationResource(url, this.allowedDomain)
+      : await fetch(url);
 
     if (!response.ok) {
       throw new Error(`HTTP ${response.status}: ${response.statusText}`);
     }
 
-    return response.text();
+    if (!this.allowedDomain) return response.text();
+    const bytes = Buffer.from(await response.arrayBuffer());
+    const isGzip = bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b;
+    if (isGzip) {
+      return gunzipSync(bytes, { maxOutputLength: 50 * 1024 * 1024 }).toString("utf8");
+    }
+    return bytes.toString("utf8");
   }
 
   private async filterUrls(

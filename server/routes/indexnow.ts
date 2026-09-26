@@ -1,5 +1,6 @@
 import { RequestHandler } from "express";
 import pLimit from "p-limit";
+import { createHash } from "node:crypto";
 import {
   BulkPingRequestSchema,
   SinglePingRequestSchema,
@@ -13,6 +14,37 @@ import { SiteRequest } from "../middleware/site-middleware";
 // IndexNow endpoint default
 const INDEXNOW_ENDPOINT =
   process.env.INDEXNOW_ENDPOINT || "https://api.indexnow.org/indexnow";
+const verifiedAutomationKeys = new Map<string, number>();
+
+export async function submitIndexNowAutomationUrl(
+  url: string,
+  engineId: "indexnow" | "bing",
+  config: { indexNowKey: string; indexNowKeyLocation: string },
+): Promise<PingResult> {
+  return pingSingleUrl(
+    url,
+    engineId,
+    "update",
+    config.indexNowKey,
+    config.indexNowKeyLocation,
+  );
+}
+
+export async function verifyIndexNowAutomationKey(config: {
+  indexNowKey: string;
+  indexNowKeyLocation: string;
+}): Promise<void> {
+  const fingerprint = createHash("sha256")
+    .update(`${config.indexNowKey}\n${config.indexNowKeyLocation}`)
+    .digest("hex");
+  if ((verifiedAutomationKeys.get(fingerprint) || 0) > Date.now()) return;
+  const keyFileUrl = `${config.indexNowKeyLocation.replace(/\/$/, "")}/${config.indexNowKey}.txt`;
+  const response = await fetch(keyFileUrl, { redirect: "error" });
+  if (!response.ok) throw new Error(`IndexNow key file returned HTTP ${response.status}.`);
+  const keyFileContent = (await response.text()).trim();
+  if (keyFileContent !== config.indexNowKey) throw new Error("IndexNow key file content does not match the configured key.");
+  verifiedAutomationKeys.set(fingerprint, Date.now() + 5 * 60_000);
+}
 
 const limit = pLimit(5);
 
@@ -230,7 +262,7 @@ export const handleSinglePing: RequestHandler = async (req, res) => {
   }
 };
 
-async function pingBulkToHub(
+export async function pingBulkToHub(
   urls: string[],
   mode: "update" | "delete" = "update",
   indexNowKey: string,
@@ -293,7 +325,7 @@ async function pingBulkToHub(
   }
 }
 
-async function pingSingleUrl(
+export async function pingSingleUrl(
   url: string,
   engineId: keyof typeof engines,
   mode: "update" | "delete" = "update",

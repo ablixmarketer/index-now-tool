@@ -5,6 +5,13 @@ import cors from "cors";
 import "dotenv/config";
 import { fileURLToPath } from "url";
 import { siteMiddleware } from "./middleware/site-middleware";
+import adminAuthRoutes from "./routes/admin-auth";
+import adminDashboardRoutes from "./routes/admin-dashboard";
+import adminSitemapRoutes from "./routes/admin-sitemaps";
+import adminUrlRoutes from "./routes/admin-urls";
+import adminSubmissionRoutes from "./routes/admin-submissions";
+import adminLogRoutes from "./routes/admin-logs";
+import automationCronRoutes from "./routes/automation-cron";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -35,15 +42,23 @@ export async function createApp() {
   app.use(express.urlencoded({ extended: true, limit: "10mb" }));
   app.use(siteMiddleware);
 
-  // Debug middleware
+  // Preserve the existing manual-console diagnostics. Admin and cron bodies
+  // contain credentials or secrets, so their values are never written to logs.
   app.use((req, res, next) => {
     if (req.path.startsWith("/api/")) {
-      const bodyStr = req.body ? JSON.stringify(req.body) : '{}';
-      console.log(`[API] ${req.method} ${req.path}`, {
+      const bodyStr = req.body ? JSON.stringify(req.body) : "{}";
+      const safeMetadata = {
         contentType: req.headers["content-type"],
         bodySize: bodyStr.length,
-        body: req.body,
-      });
+      };
+      if (req.path.startsWith("/api/admin/") || req.path.startsWith("/api/automation/")) {
+        console.log(`[API] ${req.method} ${req.path}`, {
+          ...safeMetadata,
+          bodyKeys: req.body && typeof req.body === "object" ? Object.keys(req.body) : [],
+        });
+      } else {
+        console.log(`[API] ${req.method} ${req.path}`, { ...safeMetadata, body: req.body });
+      }
     }
     next();
   });
@@ -88,6 +103,15 @@ export async function createApp() {
   // Bing Content Submission API routes
   app.post("/api/bing/submit-content/single", handleSingleBingContentSubmission);
   app.post("/api/bing/submit-content/bulk", handleBulkBingContentSubmission);
+
+  // Additive admin automation APIs. The existing console endpoints above are unchanged.
+  app.use("/api/admin/auth", adminAuthRoutes);
+  app.use("/api/admin/dashboard", adminDashboardRoutes);
+  app.use("/api/admin/sitemaps", adminSitemapRoutes);
+  app.use("/api/admin/urls", adminUrlRoutes);
+  app.use("/api/admin/submissions", adminSubmissionRoutes);
+  app.use("/api/admin/logs", adminLogRoutes);
+  app.use("/api/automation", automationCronRoutes);
 
   const isProduction = process.env.NODE_ENV === "production";
 

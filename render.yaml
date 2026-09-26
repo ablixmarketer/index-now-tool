@@ -13,3 +13,13 @@ services:
         sync: false
       - key: BING_SUBMISSION_API_KEY
         sync: false
+      - key: MONGODB_URI
+        sync: false
+      - key: MONGODB_DB_NAME
+        value: index_now_automation
+      - key: ADMIN_SESSION_SECRET
+        sync: false
+      - key: AUTOMATION_CRON_SECRET
+        sync: false
+      - key: AUTOMATION_ENABLED
+        value: "true"
