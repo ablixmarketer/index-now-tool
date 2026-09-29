@@ -2,6 +2,7 @@ import { Router } from "express";
 import { requireAdmin } from "../auth/admin-auth";
 import { getDatabase } from "../db/mongodb";
 import { engines } from "../../shared/indexnow";
+import type { AutomationStatsDocument } from "../automation/types";
 
 const router = Router();
 router.use(requireAdmin);
@@ -19,7 +20,7 @@ router.get("/stats", async (_req, res) => {
       db.collection("submission_jobs").aggregate([
         { $group: { _id: "$status", count: { $sum: 1 } } },
       ]).toArray(),
-      db.collection("automation_stats").findOne({ _id: "provider_attempts" }),
+      db.collection<AutomationStatsDocument>("automation_stats").findOne({ _id: "provider_attempts" }),
       db.collection("submission_jobs").find({}).sort({ createdAt: -1 }).limit(8).project({ url: 1, status: 1, reason: 1, createdAt: 1, engineStates: 1 }).toArray(),
       db.collection("automation_logs").find({}).sort({ createdAt: -1 }).limit(8).toArray(),
     ]);

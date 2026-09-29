@@ -114,6 +114,7 @@ router.post("/manual-submit", async (req, res) => {
         url: safeUrl.toString(),
         normalizedUrl,
         lastmod: null,
+        changeStatus: "new",
         firstDiscoveredAt: now,
         lastSeenAt: now,
         lastChangeAt: null,

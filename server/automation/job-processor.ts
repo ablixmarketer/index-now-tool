@@ -9,7 +9,7 @@ import { submitUrlsToBingAPI, submitContentToBingAPI } from "../services/bing-su
 import { convertToBingPayload, extractPageContent, fetchUrlContent } from "../services/bing-submission/content-fetcher";
 import { getConfiguredAutomationDomain } from "./url-safety";
 import { writeAutomationLog } from "./logging";
-import type { DiscoveredUrlDocument, EngineJobState, SubmissionJobDocument, SubmissionResultDocument } from "./types";
+import type { AutomationStatsDocument, DiscoveredUrlDocument, EngineJobState, SubmissionJobDocument, SubmissionResultDocument } from "./types";
 
 const queueLimit = pLimit(Math.max(1, Math.min(4, Number(process.env.AUTOMATION_JOB_CONCURRENCY || 2))));
 const JOB_LOCK_TIMEOUT_MS = Math.max(60_000, Number(process.env.AUTOMATION_JOB_LOCK_TIMEOUT_MS || 15 * 60_000));
@@ -308,7 +308,7 @@ async function updateEngineCounters(engine: EngineId, outcome: string, httpStatu
   else if (outcome === "rate_limited") increments[`${counterPath}.rateLimited`] = 1;
   else if (outcome === "skipped") increments[`${counterPath}.skipped`] = 1;
   try {
-    await (await getDatabase()).collection("automation_stats").updateOne(
+    await (await getDatabase()).collection<AutomationStatsDocument>("automation_stats").updateOne(
       { _id: "provider_attempts" },
       { $inc: increments, $set: { updatedAt: new Date() } },
       { upsert: true },

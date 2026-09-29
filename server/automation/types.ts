@@ -27,6 +27,7 @@ export type DiscoveredUrlDocument = {
   normalizedUrl: string;
   lastmod: string | null;
   lastKnownLastmod?: string | null;
+  changeStatus: "new" | "changed" | "unchanged";
   firstDiscoveredAt: Date;
   lastSeenAt: Date;
   lastChangeAt: Date | null;
@@ -81,6 +82,20 @@ export type SubmissionResultDocument = {
   latency: number;
   attempt: number;
   createdAt: Date;
+};
+
+export type AutomationStatsDocument = {
+  _id: string;
+  updatedAt?: Date;
+  engines?: Record<string, {
+    total?: number;
+    success?: number;
+    accepted?: number;
+    failed?: number;
+    rateLimited?: number;
+    skipped?: number;
+    statuses?: Record<string, number>;
+  }>;
 };
 
 export type AutomationLogDocument = {
