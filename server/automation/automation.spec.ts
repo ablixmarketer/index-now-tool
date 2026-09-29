@@ -13,6 +13,7 @@ describe("automation URL normalization", () => {
   it("rejects local and out-of-domain automation targets", async () => {
     await expect(assertSafeAutomationUrl("http://localhost/sitemap.xml", "example.com")).rejects.toThrow("Private or local hostnames");
     await expect(assertSafeAutomationUrl("https://outside.example/sitemap.xml", "example.com")).rejects.toThrow("outside the approved domain");
+    await expect(assertSafeAutomationUrl("https://www.example.com:8443/sitemap.xml", "example.com")).rejects.toThrow("standard HTTP and HTTPS ports");
   });
 });
 

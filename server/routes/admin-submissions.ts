@@ -42,10 +42,14 @@ router.post("/retry-failed", async (req, res) => {
     const db = await getDatabase();
     const failedJobs = await db.collection<SubmissionJobDocument>("submission_jobs").find({ status: { $in: ["failed", "partial"] } }).sort({ createdAt: 1 }).limit(100).toArray();
     if (failedJobs.length === 0) return res.json({ success: true, data: { retried: 0, processSummary: null } });
-    for (const job of failedJobs) await resetFailedEngines(db, job);
-    const processSummary = await processSubmissionQueue({ maxJobs: failedJobs.length });
-    await writeAutomationLog("MANUAL_RETRY_BATCH", `Retried ${failedJobs.length} failed or partial jobs.`, { details: { count: failedJobs.length } });
-    return res.json({ success: true, data: { retried: failedJobs.length, processSummary }, message: "Up to 100 failed jobs were retried." });
+    const retriedIds: string[] = [];
+    for (const job of failedJobs) {
+      if (await resetFailedEngines(db, job)) retriedIds.push(job._id);
+    }
+    const retried = retriedIds.length;
+    const processSummary = retried ? await processSubmissionQueue({ maxJobs: retried, jobIds: retriedIds }) : null;
+    await writeAutomationLog("MANUAL_RETRY_BATCH", `Retried ${retried} failed or partial jobs.`, { details: { count: retried } });
+    return res.json({ success: true, data: { retried, processSummary }, message: "Up to 100 failed jobs were retried." });
   } catch (error) {
     return unavailable(res, error);
   }
@@ -71,7 +75,8 @@ router.post("/:id/retry", async (req, res) => {
     if (!["failed", "partial", "retrying"].includes(job.status)) {
       return res.status(409).json({ success: false, error: { code: "JOB_NOT_RETRYABLE", message: "This job has no failed or retryable engine submissions." } });
     }
-    await resetFailedEngines(db, job);
+    const reset = await resetFailedEngines(db, job);
+    if (!reset) return res.status(409).json({ success: false, error: { code: "JOB_ALREADY_PROCESSING", message: "This job changed state before the retry could be started. Refresh the submission list and try again if it is still eligible." } });
     const processSummary = await processSubmissionQueue({ jobId: job._id, maxJobs: 1 });
     const updated = await db.collection<SubmissionJobDocument>("submission_jobs").findOne({ _id: job._id });
     await writeAutomationLog("MANUAL_RETRY", "Manually retried a submission job.", { sitemapId: job.sitemapId, urlId: job.urlId, jobId: job._id });
@@ -81,17 +86,22 @@ router.post("/:id/retry", async (req, res) => {
   }
 });
 
-async function resetFailedEngines(db: Awaited<ReturnType<typeof getDatabase>>, job: SubmissionJobDocument): Promise<void> {
+async function resetFailedEngines(db: Awaited<ReturnType<typeof getDatabase>>, job: SubmissionJobDocument): Promise<boolean> {
   const engineStates = { ...job.engineStates };
   for (const engine of job.engines) {
     const state = engineStates[engine];
     if (!state || !["failed", "retrying"].includes(state.status)) continue;
     engineStates[engine] = { ...state, status: "pending", nextRetryAt: null, lastError: null, completedAt: null };
   }
-  await db.collection<SubmissionJobDocument>("submission_jobs").updateOne(
-    { _id: job._id },
-    { $set: { engineStates, status: "pending", maxAttempts: job.maxAttempts + 1, nextRetryAt: null, completedAt: null, lockedAt: null, lockedBy: null, lastError: null } },
+  const result = await db.collection<SubmissionJobDocument>("submission_jobs").updateOne(
+    {
+      _id: job._id,
+      status: { $in: ["failed", "partial", "retrying"] },
+      $or: [{ lockedAt: null }, { lockedAt: { $exists: false } }],
+    },
+    { $set: { engineStates, status: "pending", maxAttempts: job.maxAttempts + 1, nextRetryAt: null, completedAt: null, lastError: null } },
   );
+  return result.modifiedCount === 1;
 }
 
 function escapeRegex(value: string): string { return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }

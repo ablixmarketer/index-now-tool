@@ -10,26 +10,24 @@ router.use(requireAdmin);
 router.get("/stats", async (_req, res) => {
   try {
     const db = await getDatabase();
-    const [sitemapStats, urlTotal, newToday, jobs, engineCounters, recentJobs, recentLogs] = await Promise.all([
+    const jobCollection = db.collection("submission_jobs");
+    const jobStatuses = ["pending", "processing", "success", "partial", "failed", "retrying"] as const;
+    const [sitemapStats, urlTotal, newToday, totalJobs, statusCounts, engineCounters, recentJobs, recentLogs] = await Promise.all([
       db.collection("sitemaps").aggregate([
         { $match: { deletedAt: null } },
         { $group: { _id: null, total: { $sum: 1 }, active: { $sum: { $cond: ["$active", 1, 0] } }, inactive: { $sum: { $cond: ["$active", 0, 1] } } } },
       ]).toArray(),
       db.collection("discovered_urls").countDocuments({}),
       db.collection("discovered_urls").countDocuments({ firstDiscoveredAt: { $gte: startOfUtcDay() } }),
-      db.collection("submission_jobs").aggregate([
-        { $group: { _id: "$status", count: { $sum: 1 } } },
-      ]).toArray(),
+      jobCollection.countDocuments({}),
+      Promise.all(jobStatuses.map((status) => jobCollection.countDocuments({ status }))),
       db.collection<AutomationStatsDocument>("automation_stats").findOne({ _id: "provider_attempts" }),
-      db.collection("submission_jobs").find({}).sort({ createdAt: -1 }).limit(8).project({ url: 1, status: 1, reason: 1, createdAt: 1, engineStates: 1 }).toArray(),
+      jobCollection.find({}).sort({ createdAt: -1 }).limit(8).project({ url: 1, status: 1, reason: 1, createdAt: 1, engineStates: 1 }).toArray(),
       db.collection("automation_logs").find({}).sort({ createdAt: -1 }).limit(8).toArray(),
     ]);
 
-    const jobCounts: Record<string, number> = { total: 0, pending: 0, processing: 0, success: 0, partial: 0, failed: 0, retrying: 0 };
-    for (const row of jobs) {
-      jobCounts[row._id] = row.count;
-      jobCounts.total += row.count;
-    }
+    const jobCounts: Record<string, number> = { total: totalJobs };
+    jobStatuses.forEach((status, index) => { jobCounts[status] = statusCounts[index]; });
     const engineStats: Record<string, { total: number; success: number; accepted: number; failed: number; rateLimited: number; skipped: number; statuses: Record<string, number> }> = {};
     for (const engine of Object.keys(engines)) {
       const counters = engineCounters?.engines?.[engine] || {};

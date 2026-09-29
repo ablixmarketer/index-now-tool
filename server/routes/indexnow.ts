@@ -27,19 +27,20 @@ export async function submitIndexNowAutomationUrl(
     "update",
     config.indexNowKey,
     config.indexNowKeyLocation,
+    30_000,
   );
 }
 
 export async function verifyIndexNowAutomationKey(config: {
   indexNowKey: string;
   indexNowKeyLocation: string;
-}): Promise<void> {
+}, timeoutMs = 15_000): Promise<void> {
   const fingerprint = createHash("sha256")
     .update(`${config.indexNowKey}\n${config.indexNowKeyLocation}`)
     .digest("hex");
   if ((verifiedAutomationKeys.get(fingerprint) || 0) > Date.now()) return;
   const keyFileUrl = `${config.indexNowKeyLocation.replace(/\/$/, "")}/${config.indexNowKey}.txt`;
-  const response = await fetch(keyFileUrl, { redirect: "error" });
+  const response = await fetch(keyFileUrl, { redirect: "error", signal: AbortSignal.timeout(timeoutMs) });
   if (!response.ok) throw new Error(`IndexNow key file returned HTTP ${response.status}.`);
   const keyFileContent = (await response.text()).trim();
   if (keyFileContent !== config.indexNowKey) throw new Error("IndexNow key file content does not match the configured key.");
@@ -331,6 +332,7 @@ export async function pingSingleUrl(
   mode: "update" | "delete" = "update",
   indexNowKey: string,
   indexNowKeyLocation: string,
+  timeoutMs = 0,
 ): Promise<PingResult> {
   const engine = engines[engineId];
   const startTime = Date.now();
@@ -375,6 +377,7 @@ export async function pingSingleUrl(
                 keyLocation: indexNowKeyLocation,
               }),
             }),
+      signal: timeoutMs > 0 ? AbortSignal.timeout(timeoutMs) : undefined,
     });
 
     const latency = Date.now() - startTime;

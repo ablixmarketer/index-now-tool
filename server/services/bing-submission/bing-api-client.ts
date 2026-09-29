@@ -16,7 +16,8 @@ export interface SubmitUrlsPayload {
 export async function submitUrlsToBingAPI(
   payload: SubmitUrlsPayload,
   apiKey: string,
-  maxRetries: number = 3
+  maxRetries: number = 3,
+  timeoutMs = 0,
 ): Promise<BingSubmissionResult[]> {
   const startTime = Date.now();
   const siteUrl = payload.siteUrl;
@@ -33,6 +34,7 @@ export async function submitUrlsToBingAPI(
             'User-Agent': 'IndexNow-Extension/1.0',
           },
           body: JSON.stringify(payload),
+          signal: timeoutMs > 0 ? AbortSignal.timeout(timeoutMs) : undefined,
         }
       );
 
@@ -127,7 +129,8 @@ export async function submitUrlsToBingAPI(
 export async function submitContentToBingAPI(
   payload: BingContentPayload,
   apiKey: string,
-  maxRetries: number = 3
+  maxRetries: number = 3,
+  timeoutMs = 0,
 ): Promise<BingSubmissionResult> {
   const startTime = Date.now();
 
@@ -142,6 +145,7 @@ export async function submitContentToBingAPI(
             'User-Agent': 'IndexNow-Extension/1.0',
           },
           body: JSON.stringify(payload),
+          signal: timeoutMs > 0 ? AbortSignal.timeout(timeoutMs) : undefined,
         }
       );
 

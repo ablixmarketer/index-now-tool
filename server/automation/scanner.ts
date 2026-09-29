@@ -40,6 +40,7 @@ export async function scanSitemapConfiguration(
     {
       _id: sitemapId,
       deletedAt: null,
+      ...(!options.allowInactive ? { active: true } : {}),
       $or: [{ scanLockedAt: null }, { scanLockedAt: { $lt: staleLockBefore } }],
     },
     { $set: { scanLockedAt: new Date(), scanLockedBy: scanLock } },
@@ -132,8 +133,11 @@ export async function scanSitemapConfiguration(
           eventKey: `changed:${changeFingerprint}:${changedAt.getTime()}`,
           reason: "changed",
         };
+        const lastmodMatch = record.lastKnownLastmod === undefined
+          ? { $or: [{ lastKnownLastmod: { $exists: false } }, { lastKnownLastmod: null }] }
+          : { lastKnownLastmod: record.lastKnownLastmod };
         const changeResult = await discovered.updateOne(
-          { _id: record._id, lastKnownLastmod: previousLastmod },
+          { _id: record._id, ...lastmodMatch },
           {
             $set: {
               lastmod: entry.lastmod,

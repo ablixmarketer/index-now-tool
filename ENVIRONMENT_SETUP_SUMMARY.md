@@ -113,7 +113,7 @@ Already correctly:
 ```
 INDEXNOW_KEY=your-indexnow-key-here
 INDEXNOW_KEY_LOCATION=https://yourdomain.com
-BING_SUBMISSION_API_KEY=your-bing-key-for-airi
+BING_SUBMISSION_API_KEY=your-bing-api-key-here
 NODE_ENV=production
 API_PORT=3001
 ```

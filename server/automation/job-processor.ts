@@ -11,7 +11,8 @@ import { getConfiguredAutomationDomain } from "./url-safety";
 import { writeAutomationLog } from "./logging";
 import type { AutomationStatsDocument, DiscoveredUrlDocument, EngineJobState, SubmissionJobDocument, SubmissionResultDocument } from "./types";
 
-const queueLimit = pLimit(Math.max(1, Math.min(4, Number(process.env.AUTOMATION_JOB_CONCURRENCY || 2))));
+const JOB_CONCURRENCY = Math.max(1, Math.min(4, Number(process.env.AUTOMATION_JOB_CONCURRENCY || 2)));
+const queueLimit = pLimit(JOB_CONCURRENCY);
 const JOB_LOCK_TIMEOUT_MS = Math.max(60_000, Number(process.env.AUTOMATION_JOB_LOCK_TIMEOUT_MS || 15 * 60_000));
 const RETRY_DELAYS_MS = [30_000, 120_000, 600_000, 1_800_000];
 
@@ -27,7 +28,7 @@ type ProviderOutcome = {
 
 export type QueueProcessSummary = { processed: number; succeeded: number; partial: number; failed: number; retrying: number };
 
-export async function processSubmissionQueue(options: { maxJobs?: number; jobId?: string } = {}): Promise<QueueProcessSummary> {
+export async function processSubmissionQueue(options: { maxJobs?: number; jobId?: string; jobIds?: string[] } = {}): Promise<QueueProcessSummary> {
   const summary: QueueProcessSummary = { processed: 0, succeeded: 0, partial: 0, failed: 0, retrying: 0 };
   const maxJobs = Math.max(1, Math.min(100, options.maxJobs || 20));
   const lockOwner = `${process.pid}:${randomUUID()}`;
@@ -40,7 +41,9 @@ export async function processSubmissionQueue(options: { maxJobs?: number; jobId?
     const now = new Date();
     const eligible: Filter<SubmissionJobDocument> = options.jobId
       ? { _id: options.jobId, status: "pending" }
-      : {
+      : options.jobIds
+        ? { _id: { $in: options.jobIds }, status: "pending" }
+        : {
           $or: [
             { status: "pending" },
             { status: "retrying", nextRetryAt: { $lte: now } },
@@ -68,16 +71,48 @@ export async function processSubmissionQueue(options: { maxJobs?: number; jobId?
     );
     if (!claimed) break;
 
-    outcomes.push(queueLimit(() => processClaimedJob(claimed as SubmissionJobDocument, lockOwner)));
+    outcomes.push(queueLimit(() => processClaimedJobWithLease(claimed as SubmissionJobDocument, lockOwner)));
+    if (options.jobIds) options.jobIds = options.jobIds.filter((id) => id !== claimed._id);
+    if (outcomes.length >= JOB_CONCURRENCY || options.jobId) await recordOutcomes();
     if (options.jobId) break;
   }
 
-  const processedOutcomes = await Promise.all(outcomes);
-  for (const outcome of processedOutcomes) {
-    summary.processed += 1;
-    summary[outcome] += 1;
-  }
+  await recordOutcomes();
   return summary;
+
+  async function recordOutcomes(): Promise<void> {
+    const processedOutcomes = await Promise.all(outcomes.splice(0));
+    for (const outcome of processedOutcomes) {
+      summary.processed += 1;
+      summary[outcome] += 1;
+    }
+  }
+}
+
+async function processClaimedJobWithLease(job: SubmissionJobDocument, lockOwner: string): Promise<"succeeded" | "partial" | "failed" | "retrying"> {
+  const renewEveryMs = Math.max(10_000, Math.floor(JOB_LOCK_TIMEOUT_MS / 3));
+  let renewalInProgress = false;
+  const timer = setInterval(async () => {
+    if (renewalInProgress) return;
+    renewalInProgress = true;
+    try {
+      const result = await (await getDatabase()).collection<SubmissionJobDocument>("submission_jobs").updateOne(
+        { _id: job._id, status: "processing", lockedBy: lockOwner },
+        { $set: { lockedAt: new Date() } },
+      );
+      if (result.modifiedCount !== 1) console.warn(`Automation lease renewal lost for job ${job._id}.`);
+    } catch (error) {
+      console.warn("Unable to renew automation job lease:", error instanceof Error ? error.message : "Unknown database error");
+    } finally {
+      renewalInProgress = false;
+    }
+  }, renewEveryMs);
+  timer.unref();
+  try {
+    return await processClaimedJob(job, lockOwner);
+  } finally {
+    clearInterval(timer);
+  }
 }
 
 async function processClaimedJob(job: SubmissionJobDocument, lockOwner: string): Promise<"succeeded" | "partial" | "failed" | "retrying"> {
@@ -105,6 +140,12 @@ async function processClaimedJob(job: SubmissionJobDocument, lockOwner: string):
   for (const engine of currentJob.engines) {
     const state = states[engine];
     if (!state) continue;
+    if (state.status === "retrying" && state.nextRetryAt && state.nextRetryAt.getTime() > Date.now()) continue;
+    const lease = await jobs.updateOne(
+      { _id: job._id, status: "processing", lockedBy: lockOwner },
+      { $set: { lockedAt: new Date() } },
+    );
+    if (lease.modifiedCount !== 1) return "failed";
     if (state.status === "retrying" && state.attempts >= currentJob.maxAttempts) {
       states[engine] = { ...state, status: "failed", nextRetryAt: null, completedAt: new Date(), lastError: state.lastError || "Automatic retry limit reached." };
       await jobs.updateOne({ _id: job._id, lockedBy: lockOwner }, { $set: { [`engineStates.${engine}`]: states[engine] } });
@@ -168,7 +209,11 @@ async function processClaimedJob(job: SubmissionJobDocument, lockOwner: string):
     if (engine === "bing-content" && provider.contentHash && (provider.status === 200 || provider.status === 202 || provider.status === 204)) {
       await urls.updateOne({ _id: job.urlId }, { $set: { lastContentSubmissionHash: provider.contentHash } });
     }
-    await jobs.updateOne({ _id: job._id, lockedBy: lockOwner }, { $set: { [`engineStates.${engine}`]: states[engine] } });
+    const stateUpdate = await jobs.updateOne(
+      { _id: job._id, status: "processing", lockedBy: lockOwner },
+      { $set: { [`engineStates.${engine}`]: states[engine] } },
+    );
+    if (stateUpdate.modifiedCount !== 1) return "failed";
     const eventName = retryAt
       ? "JOB_RETRY_SCHEDULED"
       : ["success", "accepted", "skipped"].includes(states[engine].status)
@@ -199,8 +244,8 @@ async function processClaimedJob(job: SubmissionJobDocument, lockOwner: string):
     .sort((a, b) => a.getTime() - b.getTime())[0] || null;
   const lastError = allStates.filter((state) => state.lastError).map((state) => state.lastError).join("; ") || null;
   const completedAt = hasRetry ? null : new Date();
-  await jobs.updateOne(
-    { _id: job._id, lockedBy: lockOwner },
+  const completion = await jobs.updateOne(
+    { _id: job._id, status: "processing", lockedBy: lockOwner },
     {
       $set: {
         engineStates: states,
@@ -213,6 +258,7 @@ async function processClaimedJob(job: SubmissionJobDocument, lockOwner: string):
       },
     },
   );
+  if (completion.modifiedCount !== 1) return "failed";
   await urls.updateOne(
     { _id: job.urlId },
     { $set: { latestJobId: job._id, latestJobStatus: finalStatus, latestEngineStates: states, lastSubmissionAt: completedAt || new Date() } },
@@ -236,9 +282,9 @@ function permanentConfigurationStatus(error: unknown): number | null {
   const message = error instanceof Error ? error.message : String(error);
   if (/credentials are not configured/i.test(message)) return 401;
   if (/key file content does not match/i.test(message)) return 403;
-  const keyFileFailure = message.match(/key file returned HTTP (4\\d\\d)/i);
+  const keyFileFailure = message.match(/key file returned HTTP (4\d\d)/i);
   if (keyFileFailure) return Number(keyFileFailure[1]);
-  if (/outside the approved domain|private or local|private or reserved|only HTTP and HTTPS|must define the approved automation domain|not a valid URL/i.test(message)) return 400;
+  if (/outside the approved domain|private or local|private or reserved|private IP address|embedded credentials|standard HTTP and HTTPS ports|only HTTP and HTTPS|must define the approved automation domain|not a valid URL|URL is invalid/i.test(message)) return 400;
   return null;
 }
 
@@ -251,14 +297,14 @@ async function submitToEngine(
   const startedAt = Date.now();
   if (engine === "indexnow" || engine === "bing") {
     if (!config.indexNowKey || !config.indexNowKeyLocation) throw new Error("IndexNow credentials are not configured.");
-    await verifyIndexNowAutomationKey(config);
+    await verifyIndexNowAutomationKey(config, 15_000);
     const result: PingResult = await submitIndexNowAutomationUrl(url, engine, config);
     return { status: result.status, latency: result.latency, response: result.response, error: result.error, attempts: result.attempts };
   }
 
   if (!config.bingApiKey) throw new Error("Bing API credentials are not configured.");
   if (engine === "bing-url") {
-    const results: BingSubmissionResult[] = await submitUrlsToBingAPI({ siteUrl: new URL(url).origin, urlList: [url] }, config.bingApiKey);
+    const results: BingSubmissionResult[] = await submitUrlsToBingAPI({ siteUrl: new URL(url).origin, urlList: [url] }, config.bingApiKey, 1, 30_000);
     const result = results[0];
     if (!result) throw new Error("Bing URL API returned no result.");
     return { status: result.status, latency: result.latency, response: result.response, error: result.error, attempts: result.attempts };
@@ -271,7 +317,7 @@ async function submitToEngine(
   if (urlRecord?.lastContentSubmissionHash && urlRecord.lastContentSubmissionHash === contentHash) {
     return { status: 304, latency: 0, response: "Content hash unchanged; Bing Content submission skipped.", contentHash, skipped: true };
   }
-  const result: BingSubmissionResult = await submitContentToBingAPI(convertToBingPayload(extracted), config.bingApiKey);
+  const result: BingSubmissionResult = await submitContentToBingAPI(convertToBingPayload(extracted), config.bingApiKey, 1, 30_000);
   return { status: result.status, latency: result.latency || Date.now() - startedAt, response: result.response, error: result.error, attempts: result.attempts, contentHash };
 }
 
@@ -342,10 +388,11 @@ export async function recoverStuckJobs(): Promise<number> {
         };
       }
     }
-    await db.collection<SubmissionJobDocument>("submission_jobs").updateOne(
+    const recovered = await db.collection<SubmissionJobDocument>("submission_jobs").updateOne(
       { _id: job._id, status: "processing", lockedAt: { $lt: olderThan } },
       { $set: { status: "retrying", engineStates: states, nextRetryAt: new Date(), lockedAt: null, lockedBy: null, lastError: "Recovered after a worker lock expired." } },
     );
+    if (recovered.modifiedCount !== 1) continue;
     await db.collection<DiscoveredUrlDocument>("discovered_urls").updateOne(
       { _id: job.urlId },
       { $set: { latestJobId: job._id, latestJobStatus: "retrying", latestEngineStates: states, lastSubmissionAt: new Date() } },
