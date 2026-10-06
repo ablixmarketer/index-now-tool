@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { motion } from "framer-motion";
+import { Link } from "react-router-dom";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Card,
@@ -109,7 +110,13 @@ export default function Index() {
               </p>
             </div>
           </div>
-          <div className="flex items-center space-x-4">
+          <div className="flex items-center space-x-3 sm:space-x-4">
+            <Link
+              to="/admin/login"
+              className="hidden rounded-md border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 lg:inline-flex"
+            >
+              Automation admin
+            </Link>
             <SiteSelector onSiteChange={setActiveSite} />
             <Badge variant="outline" className="hidden sm:flex">
               <Activity className="w-3 h-3 mr-1" />
