@@ -118,7 +118,10 @@ function fetchPinnedAddress(url: URL, address: ResolvedAddress, timeoutMs: numbe
         Accept: "application/xml,text/xml,text/html,*/*;q=0.8",
         "Accept-Encoding": "identity",
       },
-      lookup: (_hostname, _options, callback) => callback(null, address.address, address.family),
+      lookup: (_hostname, options, callback) => {
+        if (options.all) callback(null, [{ address: address.address, family: address.family }]);
+        else callback(null, address.address, address.family);
+      },
     });
     let settled = false;
     let receivedBytes = 0;
