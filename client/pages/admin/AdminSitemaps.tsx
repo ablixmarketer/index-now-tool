@@ -79,6 +79,24 @@ export default function AdminSitemaps() {
     }
   }
 
+  async function runCycle(item: SitemapCardData) {
+    setBusy(item._id); setError(""); setNotice("");
+    try {
+      const response = await adminRequest<{
+        scan: { urlsScanned: number; newUrls: number; changedUrls: number; jobsCreated: number };
+        processed: { processed: number; succeeded: number; failed: number };
+      }>(`/api/admin/sitemaps/${item._id}/run-cycle`, { method: "POST", body: "{}" });
+      const { scan, processed } = response.data;
+      setNotice(`Cron run finished: ${scan.urlsScanned.toLocaleString()} URLs scanned · ${scan.newUrls} new · ${scan.changedUrls} changed · ${scan.jobsCreated} jobs created · ${processed.processed} jobs processed (${processed.succeeded} succeeded, ${processed.failed} failed).`);
+      await load();
+    } catch (runError) {
+      setError(runError instanceof Error ? runError.message : "Cron run failed.");
+      await load();
+    } finally {
+      setBusy("");
+    }
+  }
+
   async function archive(item: SitemapCardData) {
     if (!window.confirm(`Archive ${item.url}? Existing URL and submission history will be retained.`)) return;
     setBusy(item._id); setError(""); setNotice("");
@@ -124,7 +142,7 @@ export default function AdminSitemaps() {
     <div className="mb-3 flex items-center justify-between text-sm text-slate-500"><span>{total.toLocaleString()} configured sitemaps</span><span>Page {page} of {totalPages}</span></div>
     {loading ? <div className="rounded-2xl border bg-white p-9 text-center text-sm text-slate-500 dark:border-slate-800 dark:bg-slate-900"><LoaderCircle className="mx-auto mb-2 h-5 w-5 animate-spin" />Loading sitemap configurations…</div>
       : items.length === 0 ? <EmptyState title="No sitemaps configured" description="Add a sitemap above to start monitoring URLs." />
-        : <div className="space-y-4">{items.map((item) => <SitemapCard key={item._id} sitemap={item} busy={Boolean(busy)} onScan={() => void scanNow(item)} onUpdate={(changes) => void updateSitemap(item, changes)} onArchive={() => void archive(item)} />)}</div>}
+        : <div className="space-y-4">{items.map((item) => <SitemapCard key={item._id} sitemap={item} busy={Boolean(busy)} onScan={() => void scanNow(item)} onRunCycle={() => void runCycle(item)} onUpdate={(changes) => void updateSitemap(item, changes)} onArchive={() => void archive(item)} />)}</div>}
     {totalPages > 1 && <div className="mt-5 flex justify-end gap-2"><Button size="sm" variant="outline" onClick={() => setPage((value) => Math.max(1, value - 1))} disabled={page <= 1 || Boolean(busy)}><ArrowLeft className="h-4 w-4" />Previous</Button><Button size="sm" variant="outline" onClick={() => setPage((value) => Math.min(totalPages, value + 1))} disabled={page >= totalPages || Boolean(busy)}>Next<ArrowRight className="h-4 w-4" /></Button></div>}
   </>;
 }

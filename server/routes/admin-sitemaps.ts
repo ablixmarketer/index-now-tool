@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { Router } from "express";
+import { Response, Router } from "express";
 import { z } from "zod";
 import { getDatabase } from "../db/mongodb";
 import { scanSitemapConfiguration } from "../automation/scanner";
+import { processSubmissionQueue } from "../automation/job-processor";
 import { getConfiguredAutomationDomain, assertSafeAutomationUrl, normalizeHost } from "../automation/url-safety";
 import { writeAutomationLog } from "../automation/logging";
 import { requireAdmin } from "../auth/admin-auth";
@@ -142,19 +143,34 @@ router.delete("/:id", async (req, res) => {
   }
 });
 
+async function handleSitemapScanError(id: string, error: unknown, res: Response) {
+  const message = error instanceof Error ? error.message : "Sitemap scan failed.";
+  if (/already in progress/i.test(message)) return res.status(409).json({ success: false, error: { code: "SITEMAP_SCAN_IN_PROGRESS", message } });
+  if (/not found/i.test(message)) return res.status(404).json({ success: false, error: { code: "SITEMAP_NOT_FOUND", message } });
+  await (await getDatabase()).collection<SitemapDocument>("sitemaps").updateOne(
+    { _id: id },
+    { $set: { lastCheckedAt: new Date(), lastError: message, nextCheckAt: new Date(Date.now() + 5 * 60_000) } },
+  ).catch(() => undefined);
+  return res.status(422).json({ success: false, error: { code: "SITEMAP_SCAN_FAILED", message } });
+}
+
 router.post("/:id/scan", async (req, res) => {
   try {
     const result = await scanSitemapConfiguration(req.params.id, { allowInactive: true });
     return res.json({ success: true, data: result, message: "Sitemap scan completed." });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Sitemap scan failed.";
-    if (/already in progress/i.test(message)) return res.status(409).json({ success: false, error: { code: "SITEMAP_SCAN_IN_PROGRESS", message } });
-    if (/not found/i.test(message)) return res.status(404).json({ success: false, error: { code: "SITEMAP_NOT_FOUND", message } });
-    await (await getDatabase()).collection<SitemapDocument>("sitemaps").updateOne(
-      { _id: req.params.id },
-      { $set: { lastCheckedAt: new Date(), lastError: message, nextCheckAt: new Date(Date.now() + 5 * 60_000) } },
-    ).catch(() => undefined);
-    return res.status(422).json({ success: false, error: { code: "SITEMAP_SCAN_FAILED", message } });
+    return handleSitemapScanError(req.params.id, error, res);
+  }
+});
+
+router.post("/:id/run-cycle", async (req, res) => {
+  try {
+    const scan = await scanSitemapConfiguration(req.params.id, { allowInactive: true });
+    const processed = await processSubmissionQueue({ maxJobs: Math.max(1, Math.min(100, Number(process.env.AUTOMATION_MAX_JOBS_PER_CRON || 20))) });
+    await writeAutomationLog("MANUAL_CRON_RUN", "Manual cron cycle completed for a sitemap.", { sitemapId: req.params.id, details: { processedJobs: processed.processed } });
+    return res.json({ success: true, data: { scan, processed }, message: "Cron cycle completed." });
+  } catch (error) {
+    return handleSitemapScanError(req.params.id, error, res);
   }
 });
 

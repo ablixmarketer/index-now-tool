@@ -1,4 +1,4 @@
-import { Pause, Play, ScanLine, Trash2 } from "lucide-react";
+import { Pause, Play, RefreshCw, ScanLine, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { StatusPill, formatDate } from "./admin-ui";
 
@@ -35,11 +35,12 @@ type Props = {
   sitemap: SitemapCardData;
   busy: boolean;
   onScan: () => void;
+  onRunCycle: () => void;
   onUpdate: (changes: Partial<SitemapCardData>) => void;
   onArchive: () => void;
 };
 
-export default function SitemapCard({ sitemap, busy, onScan, onUpdate, onArchive }: Props) {
+export default function SitemapCard({ sitemap, busy, onScan, onRunCycle, onUpdate, onArchive }: Props) {
   function toggleEngine(engine: string) {
     const engines = sitemap.engines.includes(engine)
       ? sitemap.engines.filter((value) => value !== engine)
@@ -86,6 +87,7 @@ export default function SitemapCard({ sitemap, busy, onScan, onUpdate, onArchive
         </div>
         <div className="flex flex-wrap gap-2">
           <Button size="sm" onClick={onScan} disabled={busy}><ScanLine className="h-4 w-4" />{busy ? "Working…" : "Scan now"}</Button>
+          <Button size="sm" variant="outline" onClick={onRunCycle} disabled={busy}><RefreshCw className="h-4 w-4" />Run cron job</Button>
           <Button size="sm" variant="outline" onClick={() => onUpdate({ active: !sitemap.active })} disabled={busy}>{sitemap.active ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}{sitemap.active ? "Pause" : "Resume"}</Button>
           <Button size="sm" variant="ghost" className="text-red-600 hover:text-red-700" onClick={onArchive} disabled={busy}><Trash2 className="h-4 w-4" /><span className="sr-only">Archive sitemap</span></Button>
         </div>
