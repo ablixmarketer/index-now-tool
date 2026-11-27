@@ -5,7 +5,9 @@ import { createSessionDocument, requireAdmin, type AdminRequest, type AdminSessi
 import {
   clearSessionCookie,
   createSessionToken,
+  hashPassword,
   hashSessionToken,
+  readSessionCookie,
   setSessionCookie,
   verifyPassword,
 } from "../auth/security";
@@ -97,6 +99,46 @@ router.post("/logout", requireAdmin, async (req: AdminRequest, res) => {
 
 router.get("/me", requireAdmin, (req: AdminRequest, res) => {
   return res.json({ success: true, data: { admin: req.admin } });
+});
+
+const changePasswordSchema = z.object({
+  currentPassword: z.string().min(1).max(256),
+  newPassword: z.string().min(14).max(256),
+});
+
+router.post("/change-password", requireAdmin, async (req: AdminRequest, res) => {
+  try {
+    const parsed = changePasswordSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ success: false, error: { code: "INVALID_PASSWORD_CHANGE", message: "New password must be at least 14 characters." } });
+    }
+
+    const db = await getDatabase();
+    const adminId = req.admin!.id;
+    const admin = await db.collection<AdminUserDocument>("admin_users").findOne({ _id: adminId, active: true });
+    const validCurrent = admin
+      ? await verifyPassword(parsed.data.currentPassword, String(admin.passwordHash))
+      : false;
+    if (!admin || !validCurrent) {
+      return res.status(401).json({ success: false, error: { code: "INVALID_CREDENTIALS", message: "Current password is incorrect." } });
+    }
+
+    const now = new Date();
+    await db.collection<AdminUserDocument>("admin_users").updateOne(
+      { _id: adminId },
+      { $set: { passwordHash: await hashPassword(parsed.data.newPassword), updatedAt: now } },
+    );
+    const currentTokenHash = hashSessionToken(readSessionCookie(req.headers.cookie) || "");
+    await db.collection<AdminSessionDocument>("admin_sessions").updateMany(
+      { adminId, tokenHash: { $ne: currentTokenHash }, revokedAt: null },
+      { $set: { revokedAt: now } },
+    );
+
+    return res.json({ success: true, data: null, message: "Password changed. Other sessions were signed out." });
+  } catch (error) {
+    console.error("Admin password change failed:", error instanceof Error ? error.message : "Unknown error");
+    return res.status(503).json({ success: false, error: { code: "AUTH_UNAVAILABLE", message: "Password change is temporarily unavailable." } });
+  }
 });
 
 export default router;
