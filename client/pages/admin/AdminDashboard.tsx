@@ -11,6 +11,7 @@ type DashboardData = {
   engines: Record<string, { total: number; success: number; accepted: number; failed: number; rateLimited: number; statuses: Record<string, number> }>;
   recentJobs: Array<{ _id: string; url: string; status: string; reason: string; createdAt: string }>;
   recentLogs: Array<{ _id: string; event: string; message: string; createdAt: string }>;
+  configuredDomain: string | null;
   refreshedAt: string;
 };
 
@@ -39,6 +40,7 @@ export default function AdminDashboard() {
 
   return <>
     <AdminPageTitle eyebrow="Live overview" title="Automation dashboard" description="MongoDB-backed monitoring and submission activity. Provider acceptance is not a guarantee that a URL is indexed." action={<Button variant="outline" onClick={() => void load()} disabled={loading}><RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />Refresh</Button>} />
+    {data && <p className="mb-5 flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300"><Globe2 className="h-4 w-4" />Configured domain: <span className="font-medium">{data.configuredDomain ?? "Not configured"}</span></p>}
     {error && <div role="alert" className="mb-5 flex gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-100"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" /><span>{error}</span></div>}
     {!data && loading ? <div className="rounded-2xl border bg-white p-10 text-center text-sm text-slate-500 dark:border-slate-800 dark:bg-slate-900">Loading live database statistics…</div> : !data ? <EmptyState title="Dashboard data unavailable" description="Check the server's MongoDB connection and administrator session." /> : <>
       <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{cards.map(({ label, value, detail, icon: Icon, tone }) => <article key={label} className="rounded-2xl border bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900"><div className="flex items-start justify-between"><div><p className="text-sm text-slate-500">{label}</p><p className="mt-2 text-3xl font-semibold tabular-nums">{value.toLocaleString()}</p><p className="mt-1 text-xs text-slate-500">{detail}</p></div><span className={`grid h-10 w-10 place-items-center rounded-xl ${tone}`}><Icon className="h-5 w-5" /></span></div></article>)}</section>

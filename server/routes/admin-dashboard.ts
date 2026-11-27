@@ -51,6 +51,7 @@ router.get("/stats", async (_req, res) => {
         engines: engineStats,
         recentJobs,
         recentLogs,
+        configuredDomain: publicDomain(),
         refreshedAt: new Date().toISOString(),
       },
     });
