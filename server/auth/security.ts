@@ -51,14 +51,14 @@ export function readSessionCookie(header: string | undefined): string | null {
   }
 }
 
+const COOKIE_ATTRIBUTES = "HttpOnly; Path=/api/admin; SameSite=None; Secure; Partitioned";
+
 export function setSessionCookie(token: string): string {
-  const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
-  return `${SESSION_COOKIE}=${encodeURIComponent(token)}; HttpOnly; Path=/api/admin; SameSite=Strict; Max-Age=${SESSION_TTL_MS / 1000}${secure}`;
+  return `${SESSION_COOKIE}=${encodeURIComponent(token)}; ${COOKIE_ATTRIBUTES}; Max-Age=${SESSION_TTL_MS / 1000}`;
 }
 
 export function clearSessionCookie(): string {
-  const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
-  return `${SESSION_COOKIE}=; HttpOnly; Path=/api/admin; SameSite=Strict; Max-Age=0${secure}`;
+  return `${SESSION_COOKIE}=; ${COOKIE_ATTRIBUTES}; Max-Age=0`;
 }
 
 export function sessionLifetimeMs(): number {
